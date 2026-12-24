@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mi diario de trading</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="PNL Trading">
+<style>
+:root{--bg:#000;--card:#16201c;--txt:#eef4f0;--mut:#8a9a92;--g:#3ee08a;--gb:#10391f;--r:#ff6b6b;--rb:#46191c}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--txt);font-family:system-ui,sans-serif;max-width:760px;margin:auto;padding:max(16px,env(safe-area-inset-top)) 8px 32px}
+button,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid #2a3832;border-radius:8px;padding:10px 14px}
+button{cursor:pointer}
+header,.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+h1{font-size:1.2rem;text-transform:capitalize}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:14px 0}
+.stats div{background:var(--card);padding:10px;border-radius:10px;color:var(--mut);font-size:.75rem}
+.stats b{display:block;font-size:1.05rem;color:var(--txt);margin-top:4px}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.cal span{color:var(--mut);font-size:.75rem;padding:4px}
+.cal button{padding:6px 0;min-height:64px;font-variant-numeric:tabular-nums}
+.cal small{display:block;font-size:clamp(.6rem,2.6vw,.85rem);margin-top:8px;min-height:1.2em}
+.cal .win{background:var(--gb);color:var(--g)}
+.cal .loss{background:var(--rb);color:var(--r)}
+.cal .today{border-color:var(--txt)}
+.pos{color:var(--g)!important}.neg{color:var(--r)!important}
+dialog{background:var(--bg);color:var(--txt);border:1px solid #2a3832;border-radius:14px;padding:18px;width:min(92vw,360px);margin:auto}
+dialog::backdrop{background:#000a}
+dialog input,dialog textarea{width:100%;margin:8px 0}
+dialog .row button{flex:1}
+footer{margin-top:18px;display:flex;gap:8px;flex-wrap:wrap}
+.stats{background:var(--card);border-bottom:3px solid var(--g);border-radius:14px;padding:6px;gap:0}
+.stats div{background:none;text-align:center}
+.stats b{font-size:clamp(.95rem,4.4vw,1.5rem)}
+.cal button{min-height:72px;font-weight:600;border-color:transparent;background:#141a18}
+.cal .win{background:linear-gradient(#154a28,#0f331d)}
+.cal .loss{background:linear-gradient(#5a1f23,#3d1417)}
+.cal .today{border-color:#fff}
+.panel{background:var(--card);border-radius:14px;padding:12px;margin-top:12px;font-size:.85rem;color:var(--mut)}
+.panel svg{width:100%;height:150px;display:block;margin-top:8px}
+.extra{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.extra .panel b{display:block;font-size:1.25rem;color:var(--txt)}
+</style>
+</head>
+<body>
+<header><button id="prev" aria-label="Mes anterior">‹</button><h1 id="title"></h1><button id="next" aria-label="Mes siguiente">›</button></header>
+<section class="stats">
+<div>Total del mes<b id="total"></b></div>
+<div>Días ganados<b id="wins" class="pos"></b></div>
+<div>Días perdidos<b id="losses" class="neg"></b></div>
+</section>
+<div class="cal" id="cal"></div>
+<div class="panel">Ganancia acumulada del mes<svg id="chart" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
+<div class="extra">
+<div class="panel">Porcentaje de acierto<b id="rate"></b></div>
+<div class="panel">Promedio por día<b id="avg"></b></div>
+<div class="panel">Mejor racha<b id="streak"></b></div>
+<div class="panel">Mejor día<b id="best"></b></div>
+</div>
+<footer><button id="exp">Descargar respaldo</button><button id="imp">Restaurar respaldo</button><input id="file" type="file" accept=".json" hidden></footer>
+
+<dialog id="dlg">
+<h2 id="dayTitle"></h2>
+<input id="amount" inputmode="decimal" placeholder="Monto en USD, ej. 250">
+<textarea id="note" rows="3" placeholder="Nota (opcional)"></textarea>
+<div class="row"><button id="win" class="pos">Gané</button><button id="loss" class="neg">Perdí</button></div>
+<div class="row" style="margin-top:8px"><button id="del">Borrar día</button><button id="close">Cerrar</button></div>
+</dialog>
+
+<script>
+const $=id=>document.getElementById(id), KEY='diario-trading';
+let data={}, view=new Date(), sel;
+try{data=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+view.setDate(1);
+
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){alert('No se pudo guardar en este navegador.')}};
+const money=n=>(n>0?'+':n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:2});
+const key=(y,m,d)=>`${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+
+function render(){
+  const y=view.getFullYear(), m=view.getMonth(), now=new Date();
+  $('title').textContent=view.toLocaleDateString('es',{month:'long',year:'numeric'});
+  $('cal').innerHTML=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'].map(d=>`<span>${d}</span>`).join('')+'<i></i>'.repeat(view.getDay());
+  let total=0,w=0,l=0,won=0,lost=0,run=0,streak=0,best=0;const acc=[0];
+  for(let d=1;d<=new Date(y,m+1,0).getDate();d++){
+    const k=key(y,m,d), e=data[k], b=document.createElement('button');
+    if(e){total+=e.v;acc.push(total);if(e.v>0){won+=e.v;best=Math.max(best,e.v);streak=Math.max(streak,++run)}else{lost+=e.v;run=0} if(e.v>0){w++;b.className='win'} if(e.v<0){l++;b.className='loss'}}
+    if(k===key(now.getFullYear(),now.getMonth(),now.getDate()))b.classList.add('today');
+    const short=e?(Math.abs(e.v)>=1000?(e.v<0?'-':'+')+'$'+(Math.abs(e.v)/1000).toFixed(1)+'K':money(e.v)):'';
+    b.innerHTML=`${d}<small>${short}</small>`;
+    b.onclick=()=>openDay(k);
+    $('cal').append(b);
+  }
+  $('total').textContent=money(total);
+  $('total').className=total>0?'pos':total<0?'neg':'';
+  $('wins').textContent=w+' / '+money(won); $('losses').textContent=l+' / '+money(lost);
+  const n=w+l;
+  $('rate').textContent=n?Math.round(w/n*100)+'%':'—';
+  $('avg').textContent=n?money(total/n):'—';
+  $('streak').textContent=streak+(streak===1?' día':' días');
+  $('best').textContent=best?money(best):'—';
+  chart(acc);
+}
+function chart(a){
+  if(a.length<2){$('chart').innerHTML='<text x="150" y="65" fill="#8a9a92" font-size="11" text-anchor="middle">Anota tu primer día</text>';return}
+  const hi=Math.max(...a), lo=Math.min(...a), h=v=>110-(v-lo)/((hi-lo)||1)*100;
+  const p=a.map((v,i)=>`${i/(a.length-1)*300},${h(v)}`).join(' ');
+  const c=a[a.length-1]<0?'#ff6b6b':'#3ee08a';
+  $('chart').innerHTML=`<line x1="0" x2="300" y1="${h(0)}" y2="${h(0)}" stroke="#44554d" stroke-dasharray="4"/><polygon points="0,${h(0)} ${p} 300,${h(0)}" fill="${c}" opacity=".18"/><polyline points="${p}" fill="none" stroke="${c}" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
+}
+function openDay(k){
+  sel=k;
+  $('dayTitle').textContent=k.split('-').reverse().join('/');
+  $('amount').value=data[k]?Math.abs(data[k].v):'';
+  $('note').value=data[k]?.note||'';
+  $('dlg').showModal();
+}
+function record(sign){
+  const n=Math.abs(parseFloat($('amount').value.replace(/[$\s]/g,'').replace(/,(\d{1,2})$/,'.$1').replace(/,/g,'')));
+  if(!n){$('amount').focus();return}
+  data[sel]={v:sign*n,note:$('note').value};
+  save();render();$('dlg').close();
+}
+$('win').onclick=()=>record(1);
+$('loss').onclick=()=>record(-1);
+$('del').onclick=()=>{delete data[sel];save();render();$('dlg').close()};
+$('close').onclick=()=>$('dlg').close();
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);render()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);render()};
+$('exp').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  a.download='respaldo-trading.json';a.click();
+};
+$('imp').onclick=()=>$('file').click();
+$('file').onchange=async ev=>{
+  try{
+    const d=JSON.parse(await ev.target.files[0].text());
+    if(!Object.values(d).every(e=>typeof e.v==='number'))throw 0;
+    Object.assign(data,d);save();render();
+  }catch(e){alert('Ese archivo no es un respaldo válido.')}
+  ev.target.value='';
+};
+render();
+</script>
+</body>
+</html>
